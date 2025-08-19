@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "291910993808",
+    "project_id": "trendysteps-223f9",
+    "storage_bucket": "trendysteps-223f9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:291910993808:android:e92959ca16056ac6d9d515",
+        "android_client_info": {
+          "package_name": "com.example.stridehub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBK-aYrbVMeJAEIP90wDAw1WQe2aSCVcJo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

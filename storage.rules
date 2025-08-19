@@ -1,0 +1,130 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function getUserData() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && getUserData().role == 'admin' && getUserData().isActive == true;
+    }
+    
+    function isAdminVerified() {
+      return isAdmin() && 
+             firestore.exists(/databases/(default)/documents/admin_roles/$(request.auth.uid)) &&
+             firestore.get(/databases/(default)/documents/admin_roles/$(request.auth.uid)).data.isActive == true;
+    }
+    
+    function isValidImageFile(resource) {
+      return resource.contentType.matches('image/.*') &&
+             resource.size < 10 * 1024 * 1024; // 10MB limit
+    }
+
+    // Product images - admins can upload, everyone can read
+    match /products/{productId}/{imageId} {
+      // Anyone can read product images
+      allow read: if true;
+      
+      // Only verified admins can upload product images
+      allow write: if isAdminVerified() && isValidImageFile(resource);
+      
+      // Only verified admins can delete product images  
+      allow delete: if isAdminVerified();
+    }
+
+    // Category images - admins can upload, everyone can read
+    match /categories/{categoryId}/{imageId} {
+      // Anyone can read category images
+      allow read: if true;
+      
+      // Only verified admins can upload category images
+      allow write: if isAdminVerified() && isValidImageFile(resource);
+      
+      // Only verified admins can delete category images
+      allow delete: if isAdminVerified();
+    }
+
+    // User profile images - users can upload their own
+    match /users/{userId}/profile/{imageId} {
+      // Users can read any profile image
+      allow read: if true;
+      
+      // Users can upload their own profile image
+      allow write: if isAuthenticated() && 
+                      request.auth.uid == userId && 
+                      isValidImageFile(resource);
+      
+      // Users can delete their own profile image
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+      
+      // Admins can delete any profile image
+      allow delete: if isAdminVerified();
+    }
+
+    // Review images - users can upload images for their reviews
+    match /reviews/{reviewId}/{imageId} {
+      // Anyone can read review images
+      allow read: if true;
+      
+      // Users can upload images for their own reviews
+      allow write: if isAuthenticated() && 
+                      firestore.get(/databases/(default)/documents/reviews/$(reviewId)).data.userId == request.auth.uid &&
+                      isValidImageFile(resource);
+      
+      // Users can delete their own review images
+      allow delete: if isAuthenticated() && 
+                       firestore.get(/databases/(default)/documents/reviews/$(reviewId)).data.userId == request.auth.uid;
+      
+      // Admins can delete any review image
+      allow delete: if isAdminVerified();
+    }
+
+    // Temporary uploads - for image processing before moving to final location
+    match /temp/{userId}/{imageId} {
+      // Users can upload to their temp folder
+      allow write: if isAuthenticated() && 
+                      request.auth.uid == userId && 
+                      isValidImageFile(resource);
+      
+      // Users can read their own temp files
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      
+      // Users can delete their own temp files
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+      
+      // Auto-delete temp files after 24 hours (handled by Cloud Functions)
+    }
+
+    // App assets - only admins can manage
+    match /app/{assetId} {
+      // Anyone can read app assets (logos, banners, etc.)
+      allow read: if true;
+      
+      // Only verified admins can upload app assets
+      allow write: if isAdminVerified() && isValidImageFile(resource);
+      
+      // Only verified admins can delete app assets
+      allow delete: if isAdminVerified();
+    }
+
+    // Backup files - only system access
+    match /backups/{backupId} {
+      // Only admins can read backups
+      allow read: if isAdminVerified();
+      
+      // No direct writes - handled by Cloud Functions
+      allow write: if false;
+    }
+
+    // Default rule: deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

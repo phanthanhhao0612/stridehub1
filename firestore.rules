@@ -1,0 +1,199 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions for role checking
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && getUserData().role == 'admin' && getUserData().isActive == true;
+    }
+    
+    function isAdminVerified() {
+      return isAdmin() && 
+             exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.isActive == true;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isActiveUser() {
+      return isAuthenticated() && getUserData().isActive == true;
+    }
+
+    // Users collection
+    match /users/{userId} {
+      // Users can read their own data, admins can read all
+      allow read: if isOwner(userId) || isAdminVerified();
+      
+      // Users can create their own account during registration
+      allow create: if isOwner(userId) && 
+                       request.resource.data.role == 'client' &&
+                       request.resource.data.isActive == true;
+      
+      // Users can update their own profile (except role and isActive)
+      allow update: if isOwner(userId) && 
+                       request.resource.data.role == resource.data.role &&
+                       request.resource.data.isActive == resource.data.isActive;
+      
+      // Only verified admins can update user roles and status
+      allow update: if isAdminVerified() &&
+                       request.resource.data.keys().hasAll(['role', 'isActive', 'updatedAt']);
+      
+      // Only verified admins can delete users (soft delete)
+      allow delete: if isAdminVerified();
+    }
+
+    // Products collection
+    match /products/{productId} {
+      // Anyone can read active products
+      allow read: if resource.data.isActive == true;
+      
+      // Admins can read all products (including inactive)
+      allow read: if isAdminVerified();
+      
+      // Only verified admins can create, update, delete products
+      allow create, update, delete: if isAdminVerified();
+    }
+
+    // Categories collection
+    match /categories/{categoryId} {
+      // Anyone can read active categories
+      allow read: if resource.data.isActive == true;
+      
+      // Admins can read all categories
+      allow read: if isAdminVerified();
+      
+      // Only verified admins can create, update, delete categories
+      allow create, update, delete: if isAdminVerified();
+    }
+
+    // Orders collection
+    match /orders/{orderId} {
+      // Users can read their own orders
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      
+      // Admins can read all orders
+      allow read: if isAdminVerified();
+      
+      // Authenticated users can create orders (must be their own)
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      
+      // Users can update their own orders (limited fields)
+      allow update: if isOwner(resource.data.userId) && 
+                       request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['status', 'notes', 'updatedAt']) &&
+                       resource.data.status == 'pending';
+      
+      // Admins can update order status
+      allow update: if isAdminVerified();
+      
+      // Users can cancel their own pending orders
+      allow delete: if isOwner(resource.data.userId) && resource.data.status == 'pending';
+    }
+
+    // Wishlist collection
+    match /wishlist/{wishlistItemId} {
+      // Users can manage their own wishlist
+      allow read, write: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      
+      // Admins can read all wishlists
+      allow read: if isAdminVerified();
+    }
+
+    // Admin roles collection
+    match /admin_roles/{userId} {
+      // Only verified admins with manage_admins permission can read
+      allow read: if isAdminVerified() && 
+                     get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data
+                       .permissions.manage_admins == true;
+      
+      // Only super admins can create/update/delete admin roles
+      allow write: if isAdminVerified() && 
+                      get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data
+                        .permissions.manage_admins == true;
+    }
+
+    // Admin activity logs
+    match /admin_activity/{activityId} {
+      // Only verified admins can read activity logs
+      allow read: if isAdminVerified();
+      
+      // System can create activity logs
+      allow create: if true;
+      
+      // No updates or deletes allowed
+      allow update, delete: if false;
+    }
+
+    // Notifications collection
+    match /notifications/{notificationId} {
+      // Users can read their own notifications
+      allow read: if isAuthenticated() && 
+                     (resource.data.userId == request.auth.uid || 
+                      resource.data.targetAudience == 'all');
+      
+      // Users can update their own notifications (mark as read)
+      allow update: if isAuthenticated() && 
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['isRead', 'readAt']);
+      
+      // Only verified admins can create notifications
+      allow create: if isAdminVerified();
+      
+      // Only verified admins can delete notifications
+      allow delete: if isAdminVerified();
+    }
+
+    // App settings collection
+    match /app_settings/{settingId} {
+      // Anyone can read general settings
+      allow read: if settingId == 'general';
+      
+      // Only verified admins can read all settings
+      allow read: if isAdminVerified();
+      
+      // Only verified admins can update settings
+      allow write: if isAdminVerified();
+    }
+
+    // Analytics collection (for admin dashboard)
+    match /analytics/{analyticsId} {
+      // Only verified admins can read analytics
+      allow read: if isAdminVerified();
+      
+      // System can write analytics data
+      allow write: if true;
+    }
+
+    // Feedback/Reviews collection
+    match /reviews/{reviewId} {
+      // Anyone can read reviews
+      allow read: if true;
+      
+      // Authenticated users can create reviews
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      
+      // Users can update/delete their own reviews
+      allow update, delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      
+      // Admins can delete any review
+      allow delete: if isAdminVerified();
+    }
+
+    // Default rule: deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
